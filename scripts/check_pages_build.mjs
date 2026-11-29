@@ -50,8 +50,12 @@ assert.equal(
 );
 // Installable shell: manifest scope, start URL and the offline service worker.
 assert.match(index, /viewport-fit=cover/, "viewport must cover the safe area");
-const manifestHref = index.match(/<link rel="manifest" href="([^"]+)"/)?.[1];
-assert.equal(manifestHref, base + "manifest.webmanifest");
+assert.ok(
+  index.includes(`l.href=base+"manifest.webmanifest"`) &&
+    index.includes(`var base=${JSON.stringify(base)}`),
+  "head bootstrap must choose the manifest before the first selection",
+);
+assert.ok(!/<link rel="manifest"/.test(index), "no static manifest link competes with the bootstrap");
 const manifest = JSON.parse(
   await readFile(path.join(directory, "manifest.webmanifest"), "utf8"),
 );

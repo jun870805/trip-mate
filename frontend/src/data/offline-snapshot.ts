@@ -1,9 +1,12 @@
+import schema from "./schema.json" with { type: "json" };
 import { tripSheets } from "./portal.ts";
 import { PortalReadError } from "./portal-api.ts";
 import type { Row, Trip, TripData, TripSheetName } from "./portal.ts";
 
 /**
  * Public read-only offline snapshot (overview + daily itinerary only).
+ * Free-text notes (the legacy 說明 remark column and Markdown 內文) are not
+ * stored: their content boundary cannot be verified, so they need the network.
  * Everything stored goes through the explicit allowlists below; anything not
  * listed (accounting, members, tasks, phone/price/notes, spreadsheet id,
  * credentials) is dropped before it reaches storage and again when loading.
@@ -35,11 +38,9 @@ export const SNAPSHOT_TABLE_FIELDS = {
     "類型",
     "地點",
     "地圖網址",
-    "說明",
     "航班ID",
     "住宿ID",
     "排序",
-    "內文",
     "類別",
   ],
   航班: [
@@ -71,7 +72,7 @@ const snapshotTables = Object.keys(SNAPSHOT_TABLE_FIELDS) as SnapshotTable[];
 
 export interface TripSnapshot {
   version: typeof SNAPSHOT_VERSION;
-  catalogId: string;
+  scope: string;
   savedAt: string;
   trip: Pick<Trip, (typeof SNAPSHOT_TRIP_FIELDS)[number]>;
   rate: number;
@@ -85,14 +86,51 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+const CREDENTIAL_PARAM = /token|key|secret|sig|auth|pass|session|credential|code/i;
+/** Keep only plain http(s) links without userinfo or credential-looking query names. */
+export function safeMapUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password)
+      return "";
+    for (const name of url.searchParams.keys())
+      if (CREDENTIAL_PARAM.test(name)) return "";
+    return value;
+  } catch {
+    return "";
+  }
+}
+
 function pickRow(source: unknown, fields: readonly string[]): Row | null {
   if (!isRecord(source)) return null;
-  return Object.fromEntries(fields.map((field) => [field, text(source[field])]));
+  const row = Object.fromEntries(
+    fields.map((field) => [field, text(source[field])]),
+  );
+  if ("地圖網址" in row) row["地圖網址"] = safeMapUrl(row["地圖網址"]);
+  return row;
+}
+
+/** One-way (non-cryptographic) namespace so the raw catalog Spreadsheet ID is
+ * never written to storage; also separates deployments sharing an origin. */
+export function snapshotScope(catalogId: string, base: string): string {
+  let h1 = 0xdeadbeef,
+    h2 = 0x41c6ce57;
+  for (const char of `${base}\u0000${catalogId}`) {
+    const code = char.codePointAt(0)!;
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (
+    (h2 >>> 0).toString(16).padStart(8, "0") +
+    (h1 >>> 0).toString(16).padStart(8, "0")
+  );
 }
 
 function normalize(
   source: Record<string, unknown>,
-): Omit<TripSnapshot, "version" | "catalogId" | "savedAt"> | null {
+): Omit<TripSnapshot, "version" | "scope" | "savedAt"> | null {
   const trip = source.trip;
   if (!isRecord(trip) || !text(trip.id)) return null;
   const rate = Number(source.rate);
@@ -121,7 +159,7 @@ function normalize(
  * itinerary could not be read completely (never cache a partial read). */
 export function createSnapshot(
   data: TripData,
-  catalogId: string,
+  scope: string,
   now: Date,
 ): TripSnapshot | null {
   if (data.sectionErrors?.itinerary) return null;
@@ -136,7 +174,7 @@ export function createSnapshot(
   return body
     ? {
         version: SNAPSHOT_VERSION,
-        catalogId,
+        scope,
         savedAt: now.toISOString(),
         ...body,
       }
@@ -146,16 +184,16 @@ export function createSnapshot(
 /** Re-project untrusted stored JSON; returns null for anything unexpected. */
 export function parseSnapshot(
   raw: unknown,
-  catalogId: string,
+  scope: string,
   tripId: string,
 ): TripSnapshot | null {
   if (!isRecord(raw) || raw.version !== SNAPSHOT_VERSION) return null;
-  if (raw.catalogId !== catalogId) return null;
+  if (raw.scope !== scope) return null;
   const savedAt = text(raw.savedAt);
   if (!savedAt || Number.isNaN(Date.parse(savedAt))) return null;
   const body = normalize(raw);
   if (!body || body.trip.id !== tripId) return null;
-  return { version: SNAPSHOT_VERSION, catalogId, savedAt, ...body };
+  return { version: SNAPSHOT_VERSION, scope, savedAt, ...body };
 }
 
 /** Display-only TripData: sections that are not cached are empty, not guessed. */
@@ -164,7 +202,11 @@ export function snapshotToTripData(snapshot: TripSnapshot): TripData {
     tripSheets.map((name) => [
       name,
       name in snapshot.tables
-        ? snapshot.tables[name as SnapshotTable].map((row) => ({ ...row }))
+        ? snapshot.tables[name as SnapshotTable].map((row) => ({
+            // Columns that are not cached render as empty, never undefined.
+            ...Object.fromEntries(schema[name].map((field) => [field, ""])),
+            ...row,
+          }))
         : [],
     ]),
   ) as Record<TripSheetName, Row[]>;
@@ -198,15 +240,16 @@ export interface SnapshotStorage {
 
 export function createSnapshotStore(
   storage: SnapshotStorage | null,
-  catalogId: string,
+  scope: string,
 ) {
-  const keyOf = (tripId: string) => KEY_PREFIX + tripId;
+  const prefix = `${KEY_PREFIX}${scope}:`;
+  const keyOf = (tripId: string) => prefix + tripId;
   const allKeys = () => {
     const keys: string[] = [];
     try {
       for (let i = 0; storage && i < storage.length; i++) {
         const key = storage.key(i);
-        if (key?.startsWith(KEY_PREFIX)) keys.push(key);
+        if (key?.startsWith(prefix)) keys.push(key);
       }
     } catch {
       /* Storage may be unavailable (private mode). */
@@ -215,7 +258,7 @@ export function createSnapshotStore(
   };
   return {
     save(data: TripData, now = new Date()): boolean {
-      const snapshot = createSnapshot(data, catalogId, now);
+      const snapshot = createSnapshot(data, scope, now);
       if (!storage || !snapshot) return false;
       try {
         storage.setItem(keyOf(snapshot.trip.id), JSON.stringify(snapshot));
@@ -228,7 +271,7 @@ export function createSnapshotStore(
       if (!storage) return null;
       try {
         const raw = storage.getItem(keyOf(tripId));
-        return raw ? parseSnapshot(JSON.parse(raw), catalogId, tripId) : null;
+        return raw ? parseSnapshot(JSON.parse(raw), scope, tripId) : null;
       } catch {
         return null;
       }
@@ -265,8 +308,9 @@ export function classifyReadFailure(
   tripId: string,
 ): { network: boolean; accessDenied: boolean } {
   const accessDenied = error instanceof PortalReadError && error.accessDenied;
-  if (accessDenied) store.clear(tripId);
-  return { network: !accessDenied && isNetworkFailure(error), accessDenied };
+  const gone = accessDenied || (error instanceof PortalReadError && error.notFound);
+  if (gone) store.clear(tripId);
+  return { network: !gone && isNetworkFailure(error), accessDenied };
 }
 
 /** fetch() rejects with TypeError when the network is unavailable. */

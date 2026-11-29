@@ -11,4 +11,4 @@
 - 個人代墊、商家退款、公共餘款用途，以及是否所有幣別改取整到整數元尚未確認；目前按幣別最小單位。限制原始 Sheets 閱讀、指定團員驗證、後端／代理及多人同步也需另行討論。
 - `docs/ai-assistant-ux-proposal.md` 與 `sketches/ai-sidebar/index.html` 為設計參考，正式程式與 `AGENTS.md` 及 `docs/specs/` 的最新確認規則優先。初步規劃位於 `docs/ai_agent_plan.md.md`。
 - `docs/feature-review-2026-10-27.md`、`docs/feature-review-followup-2026-10-27.md` 與 `docs/superpowers/plans/` 保留作歷史參考；未採用建議不是需求，所有表單草稿提案均已取消。
-- 加入主畫面與離線快取待實機驗證（未驗證，不宣稱已通過）：iPhone Safari「加入主畫面」後啟動網址是否為該旅程總覽（動態 data URL manifest 是否被 iOS 採用）、點底部分頁不再出現帶 X 的視窗、Android Chrome 安裝／捷徑啟動至該旅程總覽、飛航模式冷啟動深層連結、iOS standalone 與一般 Safari 的底部 Home 指示條間距與捲到底不被遮擋。舊捷徑是否需刪除重加以實機結果為準。
+- 加入主畫面與離線快取待實機驗證（未驗證，不宣稱已通過）：iPhone Safari「加入主畫面」後啟動網址是否為該旅程總覽（動態 data URL manifest 是否被 iOS 採用）、點底部分頁不再出現帶 X 的視窗、Android Chrome 安裝／捷徑啟動至該旅程總覽、飛航模式冷啟動深層連結、iOS standalone 與一般 Safari 的底部 Home 指示條間距與捲到底不被遮擋。舊捷徑是否需刪除重加以實機結果為準。另需實機驗收三種入口（從旅程列表點進旅程後加入、直接開啟子頁後加入、加入兩趟旅程各一個捷徑）啟動結果各自正確。iOS 主畫面 Web App 與 Safari 的網站資料分開保存：加入後須先從主畫面連網開啟旅程一次，再關閉 App 並以飛航模式冷啟動，不能只靠 Safari 暖過的快取。`scripts/offline_browser_smoke.py`（含 Pages 式 404 與單趟 403／404 撤回、保持同頁斷線重連）尚未在有 Playwright 的環境執行。

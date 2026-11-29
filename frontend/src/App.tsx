@@ -26,6 +26,7 @@ import {
   classifyReadFailure,
   createSnapshotStore,
   isNetworkFailure,
+  snapshotScope,
 } from "./data/offline-snapshot";
 import type { TripSnapshot } from "./data/offline-snapshot";
 
@@ -44,7 +45,10 @@ function browserStorage() {
   }
 }
 // Public overview/itinerary snapshots only (see data/offline-snapshot.ts).
-const snapshots = createSnapshotStore(browserStorage(), catalogId || "");
+const snapshots = createSnapshotStore(
+  browserStorage(),
+  snapshotScope(catalogId || "", import.meta.env.BASE_URL),
+);
 const sampleTrips = parseCatalog(demoBook["旅程清單"]);
 const tabs = [
   ["overview", "總覽"],
@@ -69,6 +73,27 @@ export default function App() {
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
   const [revision, setRevision] = useState(0);
+  // Connection lost while a page is open: leave editable/in-memory views for the
+  // read-only snapshot. On reconnect the catalog is re-verified first, then the
+  // trip is re-read as a visitor; only after that is live content shown again.
+  const [lost, setLost] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  );
+  const [verifying, setVerifying] = useState(false);
+  const reverify = () => {
+    setLost(false);
+    setVerifying(true);
+    setRevision((n) => n + 1);
+  };
+  useEffect(() => {
+    const down = () => setLost(true);
+    window.addEventListener("offline", down);
+    window.addEventListener("online", reverify);
+    return () => {
+      window.removeEventListener("offline", down);
+      window.removeEventListener("online", reverify);
+    };
+  }, []);
   useEffect(() => {
     if (!configured) return;
     const controller = new AbortController();
@@ -99,7 +124,10 @@ export default function App() {
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setVerifying(false);
+        }
       });
     return () => controller.abort();
   }, [revision]);
@@ -116,10 +144,13 @@ export default function App() {
     );
   const inTrip = route.notFound || route.source === "trip" || isDemo;
   // Only when the catalog could not be reached at all; never after a verified answer.
-  const offlineSnapshot: TripSnapshot | null =
-    !isDemo && !selected && offline && route.source === "trip"
-      ? snapshots.load(route.id)
-      : null;
+  const showOffline =
+    !isDemo &&
+    route.source === "trip" &&
+    (lost || (offline && !selected && !loading));
+  const offlineSnapshot: TripSnapshot | null = showOffline
+    ? snapshots.load(route.id)
+    : null;
   useTripManifest(
     isDemo
       ? null
@@ -177,6 +208,16 @@ export default function App() {
         )}
         {isDemo && !guide.session ? (
           <Empty>請先以導遊帳號登入後查看範例。</Empty>
+        ) : showOffline ? (
+          <OfflineTrip
+            snapshot={offlineSnapshot}
+            tabs={tabs}
+            tab={route.tab || "overview"}
+            routeRoot={appHref(`/trip/${encodeURIComponent(route.id)}`)}
+            onRetry={reverify}
+          />
+        ) : !isDemo && route.source === "trip" && verifying ? (
+          <Empty>正在確認連線與旅程公開狀態…</Empty>
         ) : inTrip && selected ? (
           <TripLoader
             key={`${route.source}:${selected.id}`}
@@ -188,14 +229,6 @@ export default function App() {
             onExpired={guide.invalidate}
             onBusy={setWriting}
             tab={route.tab || "overview"}
-          />
-        ) : inTrip && !isDemo && offline && !loading && route.source === "trip" ? (
-          <OfflineTrip
-            snapshot={offlineSnapshot}
-            tabs={tabs}
-            tab={route.tab || "overview"}
-            routeRoot={appHref(`/trip/${encodeURIComponent(route.id)}`)}
-            onRetry={() => setRevision((n) => n + 1)}
           />
         ) : inTrip ? (
           loading && !isDemo ? (

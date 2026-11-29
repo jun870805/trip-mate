@@ -7,6 +7,8 @@ import {
   classifyReadFailure,
   createSnapshot,
   createSnapshotStore,
+  safeMapUrl,
+  snapshotScope,
   formatSavedAt,
   isNetworkFailure,
   parseSnapshot,
@@ -40,9 +42,15 @@ describe("offline snapshot allowlist", () => {
     source.tables["飯店"][0]["電話"] = "+81-6-0000-0000";
     source.tables["飯店"][0]["價格"] = "JPY 99999";
     source.tables["航班"][0]["備註"] = "訂位代號 ABC123";
+    source.tables["每日行程"][0]["說明"] = "聯絡 0912-345-678";
+    source.tables["每日行程"][0]["內文"] = "[票券](https://x.test/t?token=abc123)";
+    source.tables["每日行程"][0]["地圖網址"] = "https://maps.test/?q=a&access_token=zzz9";
     const snapshot = createSnapshot(source, "catalog", now)!;
     const json = JSON.stringify(snapshot);
     for (const secret of [
+      "0912-345-678",
+      "abc123",
+      "zzz9",
       "demo_sheet",
       "+81-6-0000-0000",
       "JPY 99999",
@@ -74,6 +82,40 @@ describe("offline snapshot allowlist", () => {
     assert.equal(display.tables["收款明細"].length, 0);
     assert.ok(display.tables["每日行程"].length > 0);
     assert.equal(display.rate, 4.5);
+  });
+});
+
+describe("storage namespace and links", () => {
+  it("never writes the raw catalog or trip spreadsheet id", () => {
+    const storage = memoryStorage();
+    const scope = snapshotScope("CATALOG_SHEET_ID_123", "/trip-mate/");
+    createSnapshotStore(storage, scope).save(data(), now);
+    const dump = JSON.stringify([...storage.map.entries()]);
+    assert.ok(!dump.includes("CATALOG_SHEET_ID_123") && !dump.includes("demo_sheet"));
+    assert.match(scope, /^[0-9a-f]{16}$/);
+    assert.notEqual(scope, snapshotScope("CATALOG_SHEET_ID_123", "/"));
+    assert.notEqual(scope, snapshotScope("OTHER", "/trip-mate/"));
+  });
+  it("keeps deployments on one origin separate when pruning", () => {
+    const storage = memoryStorage();
+    const a = createSnapshotStore(storage, snapshotScope("c", "/"));
+    const b = createSnapshotStore(storage, snapshotScope("c", "/trip-mate/"));
+    a.save(data(), now);
+    b.save(data(), now);
+    a.prune([]);
+    assert.equal(a.load("T001"), null);
+    assert.ok(b.load("T001"));
+  });
+  it("keeps only plain http(s) map links without credentials", () => {
+    assert.equal(safeMapUrl("https://maps.test/?q=Osaka"), "https://maps.test/?q=Osaka");
+    for (const bad of [
+      "javascript:alert(1)",
+      "https://u:p@maps.test/",
+      "https://maps.test/?api_key=1",
+      "https://maps.test/?sig=1",
+      "not a url",
+    ])
+      assert.equal(safeMapUrl(bad), "", bad);
   });
 });
 
@@ -177,6 +219,20 @@ describe("reconnect and revocation", () => {
       { network: false, accessDenied: true },
     );
     assert.equal(store.load("T001"), null);
+  });
+
+  it("removes the snapshot when Google says the spreadsheet no longer exists", () => {
+    const store = createSnapshotStore(memoryStorage(), "catalog");
+    store.save(data(), now);
+    // catalog still lists the trip, but the file answers NOT_FOUND
+    assert.deepEqual(
+      classifyReadFailure(new PortalReadError(404, false, true), store, "T001"),
+      { network: false, accessDenied: false },
+    );
+    assert.equal(store.load("T001"), null);
+    store.save(data(), now);
+    classifyReadFailure(new PortalReadError(404, false, false), store, "T001");
+    assert.ok(store.load("T001"), "an unconfirmed 404 is not proof of removal");
   });
 
   it("replaces the snapshot with the newer read after reconnecting", () => {

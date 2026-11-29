@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import {
   createDefaultManifest,
+  createManifestBootstrap,
   createServiceWorker,
   createTripManifest,
   manifestDataUrl,
@@ -75,15 +76,19 @@ describe("trip manifest", () => {
   });
 });
 
-function loadWorker(base: string, assets = [base + "assets/app-1.js"]) {
-  const source = createServiceWorker(base, "v1", [
+function loadWorker(
+  base: string,
+  assets = [base + "assets/app-1.js"],
+  stores = new Map<string, Map<string, string>>(),
+  version = "v1",
+) {
+  const source = createServiceWorker(base, version, [
     base + "index.html",
     base + "icon.png",
     base + "manifest.webmanifest",
     ...assets,
   ]);
   const listeners: Record<string, (event: any) => void> = {};
-  const stores = new Map<string, Map<string, string>>();
   const fetched: string[] = [];
   const caches = {
     async open(name: string) {
@@ -211,11 +216,71 @@ describe("service worker", () => {
     assert.ok(!source.includes('"/trip-mate/sw.js"'));
     const worker = loadWorker("/trip-mate/");
     await worker.run("install");
-    worker.stores.set("trip-mate-shell-old", new Map());
+    worker.stores.set("trip-mate-shell:/trip-mate/:old", new Map());
+    worker.stores.set("trip-mate-shell:/:other-deployment", new Map());
     worker.stores.set("unrelated-cache", new Map());
     await worker.run("activate");
-    assert.ok(!worker.stores.has("trip-mate-shell-old"));
+    assert.ok(!worker.stores.has("trip-mate-shell:/trip-mate/:old"));
+    assert.ok(worker.stores.has("trip-mate-shell:/:other-deployment"));
     assert.ok(worker.stores.has("unrelated-cache"));
-    assert.ok(worker.stores.has("trip-mate-shell-v1"));
+    assert.ok(worker.stores.has("trip-mate-shell:/trip-mate/:v1"));
   });
+
+  it("two deployments on one origin keep their own offline shell across installs and upgrades", async () => {
+    const shared = new Map<string, Map<string, string>>();
+    const root = loadWorker("/", undefined, shared);
+    const sub = loadWorker("/trip-mate/", undefined, shared);
+    await root.run("install");
+    await sub.run("install");
+    await root.run("activate");
+    await sub.run("activate");
+    const upgraded = loadWorker("/trip-mate/", undefined, shared, "v2");
+    await upgraded.run("install");
+    await upgraded.run("activate");
+    for (const [worker, base] of [
+      [root, "/"],
+      [upgraded, "/trip-mate/"],
+    ] as const)
+      assert.equal(
+        await worker.request(`${origin}${base}trip/T001/itinerary`, {
+          mode: "navigate",
+        }),
+        `cached:${origin}${base}index.html`,
+      );
+    assert.ok(shared.has("trip-mate-shell:/:v1"));
+    assert.ok(!shared.has("trip-mate-shell:/trip-mate/:v1"));
+  });
+});
+
+describe("manifest bootstrap", () => {
+  const run = (base: string, pathname: string) => {
+    let link: { rel?: string; href?: string } = {};
+    runInNewContext(createManifestBootstrap(base), {
+      location: { origin, pathname },
+      document: {
+        createElement: () => (link = {}),
+        head: { appendChild() {} },
+      },
+      encodeURIComponent,
+      JSON,
+    });
+    return link;
+  };
+  for (const base of ["/", "/trip-mate/"])
+    it(`chooses the route's manifest before any catalog read (${base})`, () => {
+      for (const tab of ["overview", "itinerary", "tasks", ""]) {
+        const link = run(base, `${base}trip/T001/${tab}`);
+        assert.equal(link.rel, "manifest");
+        const manifest = JSON.parse(
+          decodeURIComponent(link.href!.slice(link.href!.indexOf(",") + 1)),
+        );
+        assert.deepEqual(
+          manifest,
+          createTripManifest(origin, base, { id: "T001", name: "" }),
+        );
+      }
+      assert.equal(run(base, base).href, base + "manifest.webmanifest");
+      assert.equal(run(base, base + "demo/T001/overview").href, base + "manifest.webmanifest");
+      assert.equal(run(base, "/elsewhere/trip/T001/overview").href, base + "manifest.webmanifest");
+    });
 });

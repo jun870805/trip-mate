@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { Badge, Empty, Icon } from "./ui";
 import { TripMetadata } from "./TripMetadata";
 import { Itinerary } from "../pages/TripViews";
@@ -26,10 +26,6 @@ export function OfflineTrip({
   routeRoot: string;
   onRetry: () => void;
 }) {
-  useEffect(() => {
-    window.addEventListener("online", onRetry);
-    return () => window.removeEventListener("online", onRetry);
-  }, [onRetry]);
   const data = useMemo(
     () => (snapshot ? snapshotToTripData(snapshot) : null),
     [snapshot],

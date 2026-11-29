@@ -33,6 +33,11 @@ export function useRoute() {
         url.hash
       )
         return;
+      // Crossing between the list and a trip (or two trips) is a full load, so the
+      // browser selects the manifest for the page it will add to the home screen.
+      const here = parseRoute(window.location.pathname, base);
+      const there = parseRoute(url.pathname, base);
+      if (here.source !== there.source || here.id !== there.id) return;
       event.preventDefault();
       if (url.href === window.location.href) return;
       window.history.pushState(null, "", url.pathname + url.search);

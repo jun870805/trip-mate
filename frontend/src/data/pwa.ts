@@ -95,7 +95,9 @@ export function createServiceWorker(
     JSON.stringify(value).replaceAll("<", "\\u003c");
   return `"use strict";
 const BASE = ${json(root)};
-const PREFIX = "trip-mate-shell-";
+// Cache Storage is shared per origin: the deployment base is part of the name so
+// another deployment's worker (e.g. "/" vs "/repo/") never deletes these caches.
+const PREFIX = "trip-mate-shell:" + BASE + ":";
 const CACHE = PREFIX + ${json(version)};
 const SHELL = BASE + "index.html";
 const PRECACHE = ${json(precache)};
@@ -153,4 +155,27 @@ self.addEventListener("fetch", (event) => {
   );
 });
 `;
+}
+
+/**
+ * Inline <head> script. It runs while the document is still being parsed and
+ * inserts the manifest link, so the browser's first manifest selection already
+ * has the start_url/scope for the route in the address bar (no dependence on the
+ * asynchronous catalog read or on swapping the manifest later). The trip name is
+ * not known yet; the React hook refines the name only.
+ */
+export function createManifestBootstrap(base: string): string {
+  const root = normalizeBase(base);
+  const json = (value: unknown) =>
+    JSON.stringify(value).replaceAll("<", "\\u003c");
+  return `(function(){
+var base=${json(root)},o=location.origin,l=document.createElement("link");
+l.rel="manifest";
+var m=location.pathname.indexOf(base)===0?new RegExp("^trip/(T(?:[0-9]{3}|[1-9][0-9]{3}))(?:/|$)").exec(location.pathname.slice(base.length)):null;
+if(m){
+var s=o+base+"trip/"+m[1]+"/overview";
+l.href="data:application/manifest+json;charset=utf-8,"+encodeURIComponent(JSON.stringify({id:s,name:${json(APP_NAME)},short_name:${json(APP_NAME)},start_url:s,scope:o+base,display:"standalone",theme_color:${json(THEME)},background_color:${json(BACKGROUND)},lang:"zh-Hant",icons:[{src:o+base+"icon.png",sizes:"1254x1254",type:"image/png",purpose:"any"}]}));
+}else l.href=base+"manifest.webmanifest";
+document.head.appendChild(l);
+})();`;
 }

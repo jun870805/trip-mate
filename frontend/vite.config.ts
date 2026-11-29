@@ -3,7 +3,11 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createHash } from "node:crypto";
 import { create404Html, deploymentBase } from "./src/data/routing";
-import { createDefaultManifest, createServiceWorker } from "./src/data/pwa";
+import {
+  createDefaultManifest,
+  createManifestBootstrap,
+  createServiceWorker,
+} from "./src/data/pwa";
 
 function startupFiles(bundle: Record<string, any>): string[] {
   const seen = new Set<string>();
@@ -52,6 +56,17 @@ export default defineConfig(({ mode }) => {
             source: create404Html(resolvedBase),
           });
           this.emitFile({ type: "asset", fileName: ".nojekyll", source: "" });
+        },
+      },
+      {
+        name: "manifest-bootstrap",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) =>
+            html.replace(
+              "<!--manifest-bootstrap-->",
+              `<script>${createManifestBootstrap(resolvedBase)}</script>`,
+            ),
         },
       },
       {
