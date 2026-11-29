@@ -5,9 +5,6 @@ import { Itinerary } from "../pages/TripViews";
 import { formatSavedAt, snapshotToTripData } from "../data/offline-snapshot";
 import type { TripSnapshot } from "../data/offline-snapshot";
 
-const PLACEHOLDER_NOTE =
-  "請填入旅程 ID、當地幣別與匯率（1 台幣 = 多少當地幣）。";
-
 /**
  * Read-only view of the last successfully read public overview and itinerary.
  * It cannot tell whether sharing was revoked while the network was down, so it
@@ -39,7 +36,6 @@ export function OfflineTrip({
         </button>
       </div>
     );
-  const note = data.note.trim() === PLACEHOLDER_NOTE ? "" : data.note.trim();
   return (
     <>
       <div className="warning-box no-print" role="status">
@@ -79,7 +75,6 @@ export function OfflineTrip({
             <div className="section-heading">
               <h2>旅程總覽</h2>
             </div>
-            {note && <p className="trip-note">{note}</p>}
             <a className="feature-link panel" href={`${routeRoot}/itinerary`}>
               <span className="feature-icon">
                 <Icon name="itinerary" size={24} />

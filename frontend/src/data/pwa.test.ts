@@ -253,16 +253,18 @@ describe("service worker", () => {
 });
 
 describe("manifest bootstrap", () => {
-  const run = (base: string, pathname: string) => {
+  const run = (base: string, pathname: string, search = "", hash = "") => {
     let link: { rel?: string; href?: string } = {};
     runInNewContext(createManifestBootstrap(base), {
-      location: { origin, pathname },
+      location: { origin, pathname, search, hash },
       document: {
         createElement: () => (link = {}),
         head: { appendChild() {} },
       },
       encodeURIComponent,
       JSON,
+      URL,
+      URLSearchParams,
     });
     return link;
   };
@@ -280,6 +282,25 @@ describe("manifest bootstrap", () => {
         );
       }
       assert.equal(run(base, base).href, base + "manifest.webmanifest");
+      // First visit through the GitHub Pages 404 recovery or a legacy hash route.
+      const expected = createTripManifest(origin, base, { id: "T002", name: "" });
+      const restored = (link: { href?: string }) =>
+        JSON.parse(decodeURIComponent(link.href!.slice(link.href!.indexOf(",") + 1)));
+      for (const [search, hash] of [
+        [`?__trip_route=${encodeURIComponent(`${base}trip/T002/tasks?x=1#d`)}`, ""],
+        ["", "#/trip/T002/fund"],
+      ]) {
+        const manifest = restored(run(base, base, search, hash));
+        assert.deepEqual(manifest, expected);
+        assert.ok(!/[?#]/.test(manifest.start_url));
+      }
+      for (const search of [
+        "?__trip_route=//evil.test/trip/T002/overview",
+        `?__trip_route=${encodeURIComponent("https://evil.test/trip/T002/overview")}`,
+        `?__trip_route=${encodeURIComponent("/other/trip/T002/overview")}`,
+        `?__trip_route=${encodeURIComponent(`${base}trip/bad`)}`,
+      ])
+        assert.equal(run(base, base, search).href, base + "manifest.webmanifest", search);
       assert.equal(run(base, base + "demo/T001/overview").href, base + "manifest.webmanifest");
       assert.equal(run(base, "/elsewhere/trip/T001/overview").href, base + "manifest.webmanifest");
     });

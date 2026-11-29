@@ -44,11 +44,17 @@ describe("offline snapshot allowlist", () => {
     source.tables["航班"][0]["備註"] = "訂位代號 ABC123";
     source.tables["每日行程"][0]["說明"] = "聯絡 0912-345-678";
     source.tables["每日行程"][0]["內文"] = "[票券](https://x.test/t?token=abc123)";
-    source.tables["每日行程"][0]["地圖網址"] = "https://maps.test/?q=a&access_token=zzz9";
+    source.tables["每日行程"][0]["地圖網址"] =
+      "https://www.google.com/maps/search/?api=1&query=a&access_token=zzz9#access_token=frag7";
+    source.tables["飯店"][0]["地圖網址"] = "https://evil.test/maps?q=1";
+    source.note = "團長電話 0987-654-321";
     const snapshot = createSnapshot(source, "catalog", now)!;
     const json = JSON.stringify(snapshot);
     for (const secret of [
       "0912-345-678",
+      "0987-654-321",
+      "frag7",
+      "evil.test",
       "abc123",
       "zzz9",
       "demo_sheet",
@@ -106,13 +112,23 @@ describe("storage namespace and links", () => {
     assert.equal(a.load("T001"), null);
     assert.ok(b.load("T001"));
   });
-  it("keeps only plain http(s) map links without credentials", () => {
-    assert.equal(safeMapUrl("https://maps.test/?q=Osaka"), "https://maps.test/?q=Osaka");
+  it("rebuilds Google Maps links from allowed parts only", () => {
+    assert.equal(
+      safeMapUrl("https://www.google.com/maps/search/?api=1&query=Osaka"),
+      "https://www.google.com/maps/search/?api=1&query=Osaka",
+    );
+    assert.equal(
+      safeMapUrl("https://www.google.com/maps/search/?query=Osaka&access_token=a&key=b#access_token=c"),
+      "https://www.google.com/maps/search/?query=Osaka",
+    );
+    assert.equal(safeMapUrl("https://maps.app.goo.gl/AbCd12"), "https://maps.app.goo.gl/AbCd12");
     for (const bad of [
       "javascript:alert(1)",
-      "https://u:p@maps.test/",
-      "https://maps.test/?api_key=1",
-      "https://maps.test/?sig=1",
+      "http://www.google.com/maps",
+      "https://u:p@www.google.com/maps",
+      "https://www.google.com/search?q=x",
+      "https://www.google.com/maps/access_token/abc",
+      "https://maps.test/?q=Osaka",
       "not a url",
     ])
       assert.equal(safeMapUrl(bad), "", bad);
@@ -189,6 +205,33 @@ describe("offline snapshot store", () => {
       },
     };
     assert.equal(createSnapshotStore(full, "c").save(data(), now), false);
+  });
+});
+
+describe("catalog changes invalidate snapshots", () => {
+  const listed = (spreadsheetId: string, id = "T001") => [{ id, spreadsheetId }];
+  it("removes a trip that was deleted or re-mapped to another spreadsheet", () => {
+    const storage = memoryStorage();
+    const scope = snapshotScope("c", "/");
+    const store = createSnapshotStore(storage, scope);
+    store.save(data(), now); // spreadsheet demo_sheet
+    store.reconcile(listed("demo_sheet"));
+    assert.ok(store.load("T001"), "unchanged row keeps its snapshot");
+    store.reconcile(listed("another_sheet"));
+    assert.equal(store.load("T001"), null, "same ID, different spreadsheet");
+    store.save(data(), now);
+    store.reconcile([]);
+    assert.equal(store.load("T001"), null, "deleted from the catalog");
+    const dump = JSON.stringify([...storage.map.values()]);
+    assert.ok(!dump.includes("demo_sheet") && !dump.includes("another_sheet"));
+  });
+  it("treats unreadable stored entries as stale", () => {
+    const storage = memoryStorage();
+    const store = createSnapshotStore(storage, "s");
+    store.save(data(), now);
+    storage.map.set([...storage.map.keys()][0], "{broken");
+    store.reconcile(listed("demo_sheet"));
+    assert.equal(storage.map.size, 0);
   });
 });
 

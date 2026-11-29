@@ -146,7 +146,7 @@ npm run preview
 
 ### 加入主畫面與離線
 
-只透過瀏覽器原生選單加入主畫面，網站不加任何按鈕或提示。離線僅提供「公開總覽／行程」唯讀快取，規則見 [docs/specs/deployment.md](docs/specs/deployment.md)。`npm run check:pages` 會以 `/` 與 `/trip-mate/` 兩種 base 檢查 manifest／Service Worker；`python3 scripts/offline_browser_smoke.py`（需 Playwright 與正式建置的 preview，用法見檔頭）驗證冷啟動／離線，Sheets 為模擬。iOS Safari／Android Chrome 原生安裝與 iOS 底部安全區須實機驗收。
+只透過瀏覽器原生選單加入主畫面，網站不加任何按鈕或提示。離線僅提供「公開總覽／行程」唯讀快取，規則見 [docs/specs/deployment.md](docs/specs/deployment.md)。`npm run check:pages` 會以 `/` 與 `/trip-mate/` 兩種 base 檢查 manifest／Service Worker；`python3 scripts/offline_browser_smoke.py`（需 Playwright 與對應 base 的正式建置；腳本內建 Pages 式 404 伺服器，不用 preview，用法見檔頭；子路徑加 `--base /trip-mate/`）驗證冷啟動／離線，Sheets 為模擬。iOS Safari／Android Chrome 原生安裝與 iOS 底部安全區須實機驗收。
 
 ### 模擬瀏覽器操作
 

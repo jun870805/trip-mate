@@ -22,11 +22,6 @@ export const SNAPSHOT_TRIP_FIELDS = [
   "end",
   "status",
 ] as const;
-export const SNAPSHOT_SETTING_FIELDS = [
-  "timezone",
-  "currency",
-  "note",
-] as const;
 export const SNAPSHOT_TABLE_FIELDS = {
   每日行程: [
     "行程ID",
@@ -73,12 +68,13 @@ const snapshotTables = Object.keys(SNAPSHOT_TABLE_FIELDS) as SnapshotTable[];
 export interface TripSnapshot {
   version: typeof SNAPSHOT_VERSION;
   scope: string;
+  /** One-way hash of the trip's spreadsheet, to notice a re-mapped catalog row. */
+  source: string;
   savedAt: string;
   trip: Pick<Trip, (typeof SNAPSHOT_TRIP_FIELDS)[number]>;
   rate: number;
   timezone: string;
   currency: string;
-  note: string;
   tables: Record<SnapshotTable, Row[]>;
 }
 
@@ -86,16 +82,47 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-const CREDENTIAL_PARAM = /token|key|secret|sig|auth|pass|session|credential|code/i;
-/** Keep only plain http(s) links without userinfo or credential-looking query names. */
+const MAP_PARAMS = [
+  "api",
+  "query",
+  "query_place_id",
+  "q",
+  "ll",
+  "center",
+  "zoom",
+  "destination",
+  "origin",
+  "place_id",
+  "cid",
+  "hl",
+];
+const CREDENTIAL_TEXT =
+  /token|secret|passw|api[_-]?key|access|auth|session|credential/i;
+/**
+ * Rebuild a public map link instead of trusting the stored one: https Google
+ * Maps hosts only, no userinfo or fragment, and only whitelisted query names.
+ * Anything else is dropped (the map link then needs the network).
+ */
 export function safeMapUrl(value: string): string {
   try {
     const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password)
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    const google = ["www.google.com", "google.com", "maps.google.com"];
+    const ok =
+      url.hostname === "maps.app.goo.gl" ||
+      (google.includes(url.hostname) &&
+        (url.hostname === "maps.google.com" ||
+          url.pathname.startsWith("/maps"))) ||
+      (url.hostname === "goo.gl" && url.pathname.startsWith("/maps"));
+    if (!ok || CREDENTIAL_TEXT.test(decodeURIComponent(url.pathname)))
       return "";
-    for (const name of url.searchParams.keys())
-      if (CREDENTIAL_PARAM.test(name)) return "";
-    return value;
+    const rebuilt = new URL(url.origin + url.pathname);
+    for (const name of MAP_PARAMS) {
+      const found = url.searchParams.get(name);
+      if (found !== null && found.length <= 200)
+        rebuilt.searchParams.set(name, found);
+    }
+    return rebuilt.href;
   } catch {
     return "";
   }
@@ -113,9 +140,14 @@ function pickRow(source: unknown, fields: readonly string[]): Row | null {
 /** One-way (non-cryptographic) namespace so the raw catalog Spreadsheet ID is
  * never written to storage; also separates deployments sharing an origin. */
 export function snapshotScope(catalogId: string, base: string): string {
+  return oneWayHash(`${base}\u0000${catalogId}`);
+}
+const sourceOf = (scope: string, spreadsheetId: string) =>
+  oneWayHash(`${scope}\u0000source\u0000${spreadsheetId}`);
+function oneWayHash(input: string): string {
   let h1 = 0xdeadbeef,
     h2 = 0x41c6ce57;
-  for (const char of `${base}\u0000${catalogId}`) {
+  for (const char of input) {
     const code = char.codePointAt(0)!;
     h1 = Math.imul(h1 ^ code, 2654435761);
     h2 = Math.imul(h2 ^ code, 1597334677);
@@ -130,7 +162,7 @@ export function snapshotScope(catalogId: string, base: string): string {
 
 function normalize(
   source: Record<string, unknown>,
-): Omit<TripSnapshot, "version" | "scope" | "savedAt"> | null {
+): Omit<TripSnapshot, "version" | "scope" | "source" | "savedAt"> | null {
   const trip = source.trip;
   if (!isRecord(trip) || !text(trip.id)) return null;
   const rate = Number(source.rate);
@@ -150,7 +182,6 @@ function normalize(
     rate,
     timezone: text(source.timezone),
     currency: text(source.currency),
-    note: text(source.note),
     tables: projected,
   };
 }
@@ -168,13 +199,13 @@ export function createSnapshot(
     rate: data.rate,
     timezone: data.timezone,
     currency: data.currency,
-    note: data.note,
     tables: data.tables,
   });
   return body
     ? {
         version: SNAPSHOT_VERSION,
         scope,
+        source: sourceOf(scope, data.trip.spreadsheetId),
         savedAt: now.toISOString(),
         ...body,
       }
@@ -191,9 +222,10 @@ export function parseSnapshot(
   if (raw.scope !== scope) return null;
   const savedAt = text(raw.savedAt);
   if (!savedAt || Number.isNaN(Date.parse(savedAt))) return null;
+  const source = text(raw.source);
   const body = normalize(raw);
-  if (!body || body.trip.id !== tripId) return null;
-  return { version: SNAPSHOT_VERSION, scope, savedAt, ...body };
+  if (!source || !body || body.trip.id !== tripId) return null;
+  return { version: SNAPSHOT_VERSION, scope, source, savedAt, ...body };
 }
 
 /** Display-only TripData: sections that are not cached are empty, not guessed. */
@@ -220,7 +252,7 @@ export function snapshotToTripData(snapshot: TripSnapshot): TripData {
     currency: snapshot.currency,
     rate: snapshot.rate,
     timezone: snapshot.timezone,
-    note: snapshot.note,
+    note: "",
     members: [],
     transactions: [],
     expenses: [],
@@ -283,7 +315,33 @@ export function createSnapshotStore(
         /* Nothing more can be done. */
       }
     },
-    /** After a verified catalog read: drop snapshots of trips no longer listed. */
+    /**
+     * After a verified catalog read or save: drop snapshots of trips that are
+     * no longer listed or whose catalog row now points to another spreadsheet.
+     */
+    reconcile(listed: { id: string; spreadsheetId: string }[]) {
+      const byKey = new Map(listed.map((trip) => [keyOf(trip.id), trip]));
+      for (const key of allKeys()) {
+        const trip = byKey.get(key);
+        let stale = !trip;
+        if (trip && storage)
+          try {
+            const raw: unknown = JSON.parse(storage.getItem(key) || "null");
+            stale =
+              !isRecord(raw) ||
+              raw.source !== sourceOf(scope, trip.spreadsheetId);
+          } catch {
+            stale = true;
+          }
+        if (stale)
+          try {
+            storage?.removeItem(key);
+          } catch {
+            /* Ignore. */
+          }
+      }
+    },
+    /** Drop snapshots of trips no longer listed (ids only). */
     prune(listedTripIds: string[]) {
       const listed = new Set(listedTripIds.map(keyOf));
       for (const key of allKeys())

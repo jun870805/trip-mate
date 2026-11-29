@@ -29,7 +29,8 @@ export async function readTripSections(
       signal?.aborted ||
       error instanceof TypeError ||
       (error instanceof PortalReadError &&
-        [401, 403, 429, 500, 502, 503, 504].includes(error.status))
+        (error.notFound ||
+          [401, 403, 429, 500, 502, 503, 504].includes(error.status)))
     )
       throw error;
     // A missing/invalid range can break batchGet; retry independent groups.
@@ -62,7 +63,9 @@ export async function readTripSections(
       if (
         signal?.aborted ||
         (result.error instanceof PortalReadError &&
-          (result.error.status === 403 || result.error.status === 401))
+          (result.error.status === 403 ||
+            result.error.status === 401 ||
+            result.error.notFound))
       )
         throw result.error;
       base.sectionErrors[result.name as keyof typeof groups] =

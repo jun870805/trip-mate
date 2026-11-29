@@ -110,7 +110,7 @@ export default function App() {
           setCatalogRows(rows);
           setOffline(false);
           // Verified read: snapshots of trips that are no longer listed are removed.
-          snapshots.prune(parsed.trips.map((trip) => trip.id));
+          snapshots.reconcile(parsed.trips);
         }
       })
       .catch((cause) => {
@@ -118,7 +118,10 @@ export default function App() {
           setTrips([]);
           setCatalogRows(null);
           setOffline(isNetworkFailure(cause));
-          if (cause instanceof PortalReadError && cause.accessDenied)
+          if (
+            cause instanceof PortalReadError &&
+            (cause.accessDenied || cause.notFound)
+          )
             snapshots.prune([]);
           setError(cause instanceof Error ? cause.message : "請稍後重試。");
         }
@@ -228,6 +231,7 @@ export default function App() {
             onLogin={guide.login}
             onExpired={guide.invalidate}
             onBusy={setWriting}
+            onReconnect={reverify}
             tab={route.tab || "overview"}
           />
         ) : inTrip ? (
@@ -450,6 +454,8 @@ export default function App() {
           onBusy={setWriting}
           onSaved={(rows) => {
             const parsed = parseCatalogView(rows);
+            // A catalog edit (remove / re-map) invalidates local snapshots at once.
+            snapshots.reconcile(parsed.trips);
             setTrips(parsed.trips);
             setCatalogErrors(parsed.errors);
             setCatalogRows(rows);
@@ -473,6 +479,7 @@ function TripLoader({
   onLogin,
   onExpired,
   onBusy,
+  onReconnect,
 }: {
   trip: Trip;
   isDemo: boolean;
@@ -482,6 +489,7 @@ function TripLoader({
   onLogin: () => void;
   onExpired: () => void;
   onBusy: (busy: boolean) => void;
+  onReconnect: () => void;
 }) {
   const [aiExpanded, setAiExpanded] = useState(false);
   const [data, setData] = useState<TripData | null>(null);
@@ -561,7 +569,8 @@ function TripLoader({
         tabs={tabs}
         tab={tab}
         routeRoot={appHref(`/trip/${encodeURIComponent(trip.id)}`)}
-        onRetry={() => setRevision((n) => n + 1)}
+        // Re-verify the catalog first; a trip removed there must not come back.
+        onRetry={onReconnect}
       />
     );
   if (error)

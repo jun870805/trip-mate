@@ -162,7 +162,9 @@ self.addEventListener("fetch", (event) => {
  * inserts the manifest link, so the browser's first manifest selection already
  * has the start_url/scope for the route in the address bar (no dependence on the
  * asynchronous catalog read or on swapping the manifest later). The trip name is
- * not known yet; the React hook refines the name only.
+ * not known yet; the React hook refines the name only. After a GitHub Pages 404
+ * hop the real route is in `?__trip_route=` (or a legacy `#/` hash), so those are
+ * resolved with the same same-origin/base rules as initialRouteUrl.
  */
 export function createManifestBootstrap(base: string): string {
   const root = normalizeBase(base);
@@ -171,7 +173,16 @@ export function createManifestBootstrap(base: string): string {
   return `(function(){
 var base=${json(root)},o=location.origin,l=document.createElement("link");
 l.rel="manifest";
-var m=location.pathname.indexOf(base)===0?new RegExp("^trip/(T(?:[0-9]{3}|[1-9][0-9]{3}))(?:/|$)").exec(location.pathname.slice(base.length)):null;
+var path=location.pathname;
+try{
+if(path===base||path===base+"index.html"){
+var r=new URLSearchParams(location.search).get("__trip_route"),t=null;
+if(r!==null){if(r.charAt(0)==="/"&&r.charAt(1)!=="/")t=new URL(r,o).pathname}
+else if(location.hash.indexOf("#/")===0)t=new URL(base+location.hash.slice(2).split("?")[0],o).pathname;
+if(t!==null&&t.indexOf(base)===0)path=t;
+}
+}catch(e){}
+var m=path.indexOf(base)===0?new RegExp("^trip/(T(?:[0-9]{3}|[1-9][0-9]{3}))(?:/|$)").exec(path.slice(base.length)):null;
 if(m){
 var s=o+base+"trip/"+m[1]+"/overview";
 l.href="data:application/manifest+json;charset=utf-8,"+encodeURIComponent(JSON.stringify({id:s,name:${json(APP_NAME)},short_name:${json(APP_NAME)},start_url:s,scope:o+base,display:"standalone",theme_color:${json(THEME)},background_color:${json(BACKGROUND)},lang:"zh-Hant",icons:[{src:o+base+"icon.png",sizes:"1254x1254",type:"image/png",purpose:"any"}]}));
