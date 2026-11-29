@@ -32,6 +32,8 @@ try {
         import { CatalogEditor } from './src/components/CatalogEditor'
         import { GuideTools } from './src/components/ui'
         import { TripReadFailure } from './src/components/TripReadFailure'
+        import { OfflineTrip } from './src/components/OfflineTrip'
+        import { createSnapshot } from './src/data/offline-snapshot'
         import { parseCatalog, parseTrip, tripSheets } from './src/data/portal'
         import { dateInTimezone } from './src/data/timezone'
         import { DatePicker } from './src/components/DatePicker'
@@ -519,6 +521,17 @@ try {
             assert.doesNotThrow(() => renderToStaticMarkup(createElement(component, { data: { ...data, timezone }, routeRoot: '/' })))
         }
         assert.equal(tripSheets.length, 11)
+        const offlineTabs = [['overview','總覽'],['itinerary','行程'],['fund','公積金'],['expenses','支出'],['tasks','進度']]
+        const snapshot = createSnapshot(data, 'catalog', new Date('2027-04-01T03:04:00Z'))
+        const offlineProps = { snapshot, tabs: offlineTabs, routeRoot: '/trip/T001', onRetry() {} }
+        const offlineOverview = renderToStaticMarkup(createElement(OfflineTrip, { ...offlineProps, tab: 'overview' }))
+        assert.ok(offlineOverview.includes('離線中') && offlineOverview.includes('無法確認這趟旅程是否已停止公開'))
+        assert.ok(!offlineOverview.includes('準備進度') && !offlineOverview.includes('公積金現金餘額'))
+        const offlineItinerary = renderToStaticMarkup(createElement(OfflineTrip, { ...offlineProps, tab: 'itinerary' }))
+        assert.ok(offlineItinerary.includes('旅遊行程'))
+        for (const tab of ['fund', 'expenses', 'tasks'])
+          assert.ok(renderToStaticMarkup(createElement(OfflineTrip, { ...offlineProps, tab })).includes('需要連網'))
+        assert.ok(renderToStaticMarkup(createElement(OfflineTrip, { ...offlineProps, snapshot: null, tab: 'overview' })).includes('請先連網'))
         console.log('All five pages render with populated and empty data; no invalid monetary values.')
       `,
     },

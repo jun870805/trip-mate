@@ -48,6 +48,33 @@ assert.equal(
   "",
   "Unknown paths must remain on the custom 404 page",
 );
+// Installable shell: manifest scope, start URL and the offline service worker.
+assert.match(index, /viewport-fit=cover/, "viewport must cover the safe area");
+const manifestHref = index.match(/<link rel="manifest" href="([^"]+)"/)?.[1];
+assert.equal(manifestHref, base + "manifest.webmanifest");
+const manifest = JSON.parse(
+  await readFile(path.join(directory, "manifest.webmanifest"), "utf8"),
+);
+assert.equal(manifest.scope, base, "manifest scope must be the deployment base");
+assert.equal(manifest.start_url, base);
+assert.equal(manifest.display, "standalone");
+assert.ok(!/[?#]/.test(manifest.start_url), "start URL must carry no query");
+for (const icon of manifest.icons) {
+  assert.ok(icon.src.startsWith(base));
+  await access(path.join(directory, icon.src.slice(base.length)));
+}
+const worker = await readFile(path.join(directory, "sw.js"), "utf8");
+const precache = JSON.parse(worker.match(/^const PRECACHE = (.*);$/m)[1]);
+assert.equal(JSON.parse(worker.match(/^const BASE = (.*);$/m)[1]), base);
+for (const url of precache) {
+  assert.ok(url.startsWith(base), "SW precache must stay under the base: " + url);
+  await access(path.join(directory, url.slice(base.length)));
+}
+for (const required of ["index.html", "icon.png", "manifest.webmanifest"])
+  assert.ok(precache.includes(base + required), required + " must be precached");
+for (const [, asset] of index.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g))
+  assert.ok(precache.includes(asset), "app asset must be precached: " + asset);
+assert.ok(!worker.includes("googleapis"), "SW must not name Google endpoints");
 console.log(
   `GitHub Pages build checked: base ${base}, assets, 404 recovery and no redirect loop.`,
 );

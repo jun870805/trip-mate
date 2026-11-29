@@ -10,3 +10,15 @@
 - `.github/workflows/pages.yml` 由 main 推送或手動觸發，npm ci＋npm run check 後部署 frontend/dist。API Key 用 repository secret，其餘目錄 ID／OAuth Client ID／email 清單／base 用同名 variables；email 清單填 JSON、不加 shell 外層單引號，本機 env 不自動帶入 Actions。
 - Pages Source 用 GitHub Actions；正式網址須加入 API Key referrers／OAuth origins，origins 不含專案路徑。
 - `npm run check` 包含資料／AI 覆蓋率、AI 可移植邊界與打包、畫面渲染、Excel／Apps Script、型別／正式建置及 Pages 資源／404 無循環檢查。真實 OAuth／Drive、手機觸控及 PDF 排版需實際環境驗證，不以靜態渲染代替。
+
+## 加入主畫面與公開唯讀離線快取
+
+本節是「不做離線模式」的唯一明確、有限例外；不擴大成完整離線模式。
+
+- 加入主畫面只使用瀏覽器原生選單（iPhone Safari「加入主畫面」、Android Chrome「安裝應用程式／加入主畫面」），網站任何裝置都不加按鈕、橫幅或彈窗。已加入的舊捷徑不會自動更新，若點底部分頁仍跳出帶 X 的視窗，須刪除後在新版網站重新加入；無法由程式替使用者重加。
+- 瀏覽旅程時頁面的 `<link rel="manifest">` 會改為該旅程的 data URL manifest：`start_url`＝`<base>trip/<ID>/overview`（無 token、無 query）、`id` 依旅程區分、`scope`＝部署 base（涵蓋總覽／行程／公積金／支出／待辦及入口，同源站內路由不離開 standalone）。離開旅程恢復預設 manifest（`start_url`＝base）。不使用不分旅程的 last-trip 儲存。外部連結行為不變。
+- `sw.js`、`manifest.webmanifest` 與 `icon.png` 位於 base 根目錄，Service Worker 以 `scope=base` 註冊，不控制 package root／base 之外。Worker 只處理同源、base 底下的 GET：預快取 `index.html`、入口 chunk 的 JS／CSS、圖示與 manifest（懶載入的 AI chunk 與範本檔不預快取），並讓有效 App 路由（含 `/trip/T001/<分頁>`）直接取用快取的 `index.html`，因此離線深層連結不經 404 轉址。Google／Sheets／OAuth／AI／字型等跨站請求與所有非 GET 請求一律不攔截、不快取。新版 Worker 啟動後清掉舊版快取；舊頁面不強制換版。
+- 資料快照存在瀏覽器 `localStorage`（鍵 `trip-mate:offline:v1:<旅程ID>`，記錄目錄 ID），只在該趟旅程以訪客公開讀取完整成功（行程區段無錯誤）時寫入，欄位為 `data/offline-snapshot.ts` 的 allowlist：旅程名稱／目的地／日期／狀態、時區、幣別、匯率、說明，以及每日行程、航班（不含備註）、住宿（不含電話、價格、備註、訂房網址、圖片）。載入時會再次投影，多出的欄位一律丟棄。不存原始 Sheets 回應、整份 TripData、試算表 ID、帳務、團員、待辦、登入憑證、導遊 Auth、AI 或任何寫入。
+- 離線顯示：僅在網路失敗（fetch `TypeError`）時使用快照，頁首標示「離線中」與上次成功更新時間（裝置當地時間）並說明離線無法確認是否已停止公開，不宣稱即時撤權；只提供總覽與行程唯讀，公積金／支出／進度提示需連網；未曾成功載入的旅程提示先連網；旅程清單離線時提示需連網。不做離線編輯、不排隊寫入。
+- 連網後重新讀取：成功就覆寫快照；確認不可公開（標準 403 `PERMISSION_DENIED`）或旅程已不在目錄時清除該快照且不退回；一般伺服器錯誤（5xx、429 等）不顯示舊快照。目錄讀取成功時移除不在目錄中的旅程快照；目錄被拒絕時清除全部快照。瀏覽器 `online` 事件會觸發重讀。
+- 驗證：`npm run check:pages` 對 `/` 與 `/trip-mate/` 兩種 base 的正式建置檢查 manifest scope／start_url、icon、SW precache 皆在 base 內且含入口資源。SW 行為（離線深層連結、跨站與寫入不攔截、舊快取清除）、快照 allowlist／隔離／撤回由 `pwa.test.ts`、`offline-snapshot.test.ts` 測試。`scripts/offline_browser_smoke.py` 為冷啟動／離線的瀏覽器 smoke，不在 `npm run check`。

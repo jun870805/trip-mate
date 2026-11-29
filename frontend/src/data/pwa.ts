@@ -1,0 +1,156 @@
+import { APP_ROUTE_PATTERN, normalizeBase } from "./routing.ts";
+
+export const APP_NAME = "蕃薯旅遊團";
+const THEME = "#795d48";
+const BACKGROUND = "#f3ebdf";
+
+function icons(origin: string, base: string) {
+  return [
+    {
+      src: `${origin}${base}icon.png`,
+      sizes: "1254x1254",
+      type: "image/png",
+      purpose: "any",
+    },
+  ];
+}
+
+/**
+ * Manifest for one trip. The start URL is that trip's overview — a plain
+ * app path with no query, token or stored "last trip". Scope is the whole
+ * deployment base so every sibling page of the trip (and the app itself) stays
+ * inside the same standalone window. Absolute URLs are required because the
+ * manifest is delivered as a data: URL.
+ */
+export function createTripManifest(
+  origin: string,
+  base: string,
+  trip: { id: string; name: string },
+) {
+  const root = normalizeBase(base);
+  const start = `${origin}${root}trip/${encodeURIComponent(trip.id)}/overview`;
+  const name = trip.name.trim() || APP_NAME;
+  return {
+    id: start,
+    name,
+    short_name: Array.from(name).slice(0, 12).join(""),
+    start_url: start,
+    scope: `${origin}${root}`,
+    display: "standalone",
+    theme_color: THEME,
+    background_color: BACKGROUND,
+    lang: "zh-Hant",
+    icons: icons(origin, root),
+  };
+}
+
+/** Static default (no trip selected): opens the trip list inside the same scope. */
+export function createDefaultManifest(base: string) {
+  const root = normalizeBase(base);
+  return {
+    id: root,
+    name: APP_NAME,
+    short_name: APP_NAME,
+    start_url: root,
+    scope: root,
+    display: "standalone",
+    theme_color: THEME,
+    background_color: BACKGROUND,
+    lang: "zh-Hant",
+    icons: [
+      {
+        src: `${root}icon.png`,
+        sizes: "1254x1254",
+        type: "image/png",
+        purpose: "any",
+      },
+    ],
+  };
+}
+
+export function manifestDataUrl(manifest: object): string {
+  return (
+    "data:application/manifest+json;charset=utf-8," +
+    encodeURIComponent(JSON.stringify(manifest))
+  );
+}
+
+/**
+ * Service worker source. It only ever answers same-origin GET requests under
+ * the deployment base: the precached app shell/static assets and navigations to
+ * known app routes. Google/Sheets/OAuth/AI requests and every non-GET request
+ * are never intercepted, so nothing but static files is cached here. Offline
+ * trip data lives in the page's snapshot store, not in this worker.
+ */
+export function createServiceWorker(
+  base: string,
+  version: string,
+  assets: string[],
+): string {
+  const root = normalizeBase(base);
+  const precache = [...new Set(assets)]
+    .filter((file) => file.startsWith(root) && file !== root + "sw.js")
+    .sort();
+  const json = (value: unknown) =>
+    JSON.stringify(value).replaceAll("<", "\\u003c");
+  return `"use strict";
+const BASE = ${json(root)};
+const PREFIX = "trip-mate-shell-";
+const CACHE = PREFIX + ${json(version)};
+const SHELL = BASE + "index.html";
+const PRECACHE = ${json(precache)};
+const ROUTE = new RegExp(${json(APP_ROUTE_PATTERN)});
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE).then(async (cache) => {
+      await cache.addAll(
+        PRECACHE.map((url) => new Request(url, { cache: "reload" })),
+      );
+    }),
+  );
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith(PREFIX) && key !== CACHE)
+            .map((key) => caches.delete(key)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+function isAppNavigation(url) {
+  if (!url.pathname.startsWith(BASE)) return false;
+  const relative = url.pathname.slice(BASE.length);
+  return relative === "" || relative === "index.html" || ROUTE.test(relative);
+}
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(BASE))
+    return;
+  if (request.mode === "navigate") {
+    if (!isAppNavigation(url)) return;
+    event.respondWith(
+      caches
+        .open(CACHE)
+        .then((cache) => cache.match(SHELL))
+        .then((shell) => shell || fetch(request)),
+    );
+    return;
+  }
+  if (!PRECACHE.includes(url.pathname)) return;
+  event.respondWith(
+    caches
+      .open(CACHE)
+      .then((cache) => cache.match(url.pathname))
+      .then((hit) => hit || fetch(request)),
+  );
+});
+`;
+}

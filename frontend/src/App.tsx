@@ -20,6 +20,14 @@ import { CatalogEditor } from "./components/CatalogEditor";
 import type { EditorTarget } from "./components/CatalogEditor";
 import type { SheetRows } from "./data/sheets";
 import type { GuideSession } from "./data/guide-auth";
+import { OfflineTrip } from "./components/OfflineTrip";
+import { useTripManifest } from "./hooks/useTripManifest";
+import {
+  classifyReadFailure,
+  createSnapshotStore,
+  isNetworkFailure,
+} from "./data/offline-snapshot";
+import type { TripSnapshot } from "./data/offline-snapshot";
 
 const apiKey = import.meta.env.VITE_GOOGLE_SHEETS_API_KEY?.trim();
 const catalogId = (
@@ -28,6 +36,15 @@ const catalogId = (
 )?.trim();
 const configured = Boolean(apiKey && catalogId);
 const repository = createPortalRepository(apiKey || "");
+function browserStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+// Public overview/itinerary snapshots only (see data/offline-snapshot.ts).
+const snapshots = createSnapshotStore(browserStorage(), catalogId || "");
 const sampleTrips = parseCatalog(demoBook["旅程清單"]);
 const tabs = [
   ["overview", "總覽"],
@@ -50,6 +67,7 @@ export default function App() {
   const [tripFilter, setTripFilter] = useState("all");
   const [loading, setLoading] = useState(configured);
   const [error, setError] = useState("");
+  const [offline, setOffline] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!configured) return;
@@ -65,12 +83,18 @@ export default function App() {
           setTrips(parsed.trips);
           setCatalogErrors(parsed.errors);
           setCatalogRows(rows);
+          setOffline(false);
+          // Verified read: snapshots of trips that are no longer listed are removed.
+          snapshots.prune(parsed.trips.map((trip) => trip.id));
         }
       })
       .catch((cause) => {
         if (!controller.signal.aborted) {
           setTrips([]);
           setCatalogRows(null);
+          setOffline(isNetworkFailure(cause));
+          if (cause instanceof PortalReadError && cause.accessDenied)
+            snapshots.prune([]);
           setError(cause instanceof Error ? cause.message : "請稍後重試。");
         }
       })
@@ -91,6 +115,20 @@ export default function App() {
       `/${isDemo ? "demo" : "trip"}/${encodeURIComponent(trip.id)}/overview`,
     );
   const inTrip = route.notFound || route.source === "trip" || isDemo;
+  // Only when the catalog could not be reached at all; never after a verified answer.
+  const offlineSnapshot: TripSnapshot | null =
+    !isDemo && !selected && offline && route.source === "trip"
+      ? snapshots.load(route.id)
+      : null;
+  useTripManifest(
+    isDemo
+      ? null
+      : selected
+        ? { id: selected.id, name: selected.name }
+        : offlineSnapshot
+          ? { id: offlineSnapshot.trip.id, name: offlineSnapshot.trip.name }
+          : null,
+  );
   return (
     <>
       <header className="site-header no-print">
@@ -150,6 +188,14 @@ export default function App() {
             onExpired={guide.invalidate}
             onBusy={setWriting}
             tab={route.tab || "overview"}
+          />
+        ) : inTrip && !isDemo && offline && !loading && route.source === "trip" ? (
+          <OfflineTrip
+            snapshot={offlineSnapshot}
+            tabs={tabs}
+            tab={route.tab || "overview"}
+            routeRoot={appHref(`/trip/${encodeURIComponent(route.id)}`)}
+            onRetry={() => setRevision((n) => n + 1)}
           />
         ) : inTrip ? (
           loading && !isDemo ? (
@@ -245,7 +291,9 @@ export default function App() {
               ) : error ? (
                 <ErrorBox
                   message={
-                    guide.session
+                    offline
+                      ? "目前離線，旅程列表需要連網才能載入。已讀過的旅程可從主畫面或書籤直接開啟。"
+                      : guide.session
                       ? `${error} 入口需要「旅程清單」分頁，可從下方下載範本。`
                       : "目前無法載入旅程，請稍後再試。"
                   }
@@ -407,6 +455,7 @@ function TripLoader({
   const [error, setError] = useState<{
     message: string;
     accessDenied: boolean;
+    network: boolean;
   } | null>(null);
   const [revision, setRevision] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -422,19 +471,28 @@ function TripLoader({
     read
       .then((book) => {
         if (!controller.signal.aborted) {
-          setData(
-            isDemo ? parseTrip(trip, book as Workbook) : (book as TripData),
-          );
+          const parsed = isDemo
+            ? parseTrip(trip, book as Workbook)
+            : (book as TripData);
+          setData(parsed);
           setHasLoaded(true);
+          if (!isDemo) snapshots.save(parsed);
         }
       })
       .catch((cause) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          // Confirmed no longer public clears the snapshot; only a network
+          // failure may fall back to it.
+          const failure = isDemo
+            ? { network: false, accessDenied: false }
+            : classifyReadFailure(cause, snapshots, trip.id);
           setError({
             message: cause instanceof Error ? cause.message : "資料讀取失敗。",
             accessDenied:
               cause instanceof PortalReadError && cause.accessDenied,
+            network: failure.network,
           });
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setRefreshing(false);
@@ -462,6 +520,17 @@ function TripLoader({
       onSaved={() => setRevision((value) => value + 1)}
     />
   ) : null;
+  const cached = error?.network ? snapshots.load(trip.id) : null;
+  if (error && cached)
+    return (
+      <OfflineTrip
+        snapshot={cached}
+        tabs={tabs}
+        tab={tab}
+        routeRoot={appHref(`/trip/${encodeURIComponent(trip.id)}`)}
+        onRetry={() => setRevision((n) => n + 1)}
+      />
+    );
   if (error)
     return (
       <>

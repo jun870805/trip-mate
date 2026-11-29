@@ -4,7 +4,7 @@
 
 ## 協作與範圍
 
-- 純前端（Vite、React、TypeScript、Tailwind）；Google Sheets API 為資料來源，每趟旅程一份 Spreadsheet，入口為「旅程清單」分頁。不建後端、離線模式或多人同步，不提供表單草稿。
+- 純前端（Vite、React、TypeScript、Tailwind）；Google Sheets API 為資料來源，每趟旅程一份 Spreadsheet，入口為「旅程清單」分頁。不建後端、完整離線模式或多人同步，不提供表單草稿；唯一例外是「公開總覽／行程唯讀快取」（見 [deployment.md](docs/specs/deployment.md)），不得擴大成離線編輯、帳務或寫入佇列。
 - 明確要求的事項可直接執行；使用者指定先討論則等確認後再改。建議不等於已確認需求。
 - 保留未提交修改；不擅自 reset、覆蓋 `.env.local` 或清除使用者資料。開始前先看 `git status --short`／`git diff`。
 - 設計規則以專案已確認規格優先於通用設計技能或元件庫預設；文案只表達功能、資料與狀態。
@@ -17,6 +17,7 @@
 - 寫入：儲存前重讀並比對快照，不同則拒絕；跨表變更用單次 `batchUpdate`；結果不明須重讀後才可再寫；被引用的團員、航班、住宿禁止刪除（其他刪除情境依帳務等 spec）。
 - 帳務：實際記帳與每人參考金額分開，參考金額不改寫應繳、實收或餘額；公積金只收退當地貨幣。
 - 安全：不提交或公開 Secret／token／debug token；外連只接受 HTTP(S)；Markdown／HTML 內文只輸出允許的標籤，不用 `dangerouslySetInnerHTML`。
+- 離線快取：只存訪客公開讀取成功的總覽／行程 allowlist 投影（以旅程 ID 隔離）；不存原始 Sheets／TripData、帳務、團員、待辦、電話價格備註、試算表 ID、登入憑證、私有旅程、導遊 Auth、AI 或寫入；連網確認不再公開／已移除即清除、不得退回舊快照；離線不宣稱即時撤權。
 - AI：僅限旅遊議題；寫入須先確認並重驗授權與快照；不開放帳務、團員、待辦表給 AI。
 
 ## 驗證入口
