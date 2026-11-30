@@ -1,37 +1,25 @@
 import { useEffect } from "react";
-import { createTripManifest, manifestDataUrl } from "../data/pwa";
+import { applyTripBranding } from "../data/trip-branding";
 
 /**
- * Point the page's manifest at the trip being viewed so the browser's own
- * "add to home screen" opens that trip's overview. No UI is added and nothing
- * is stored; leaving the trip restores the default manifest.
+ * Point the page's manifest, title and Apple home-screen metadata at the trip
+ * being viewed so the browser's own "add to home screen" opens that trip's
+ * overview with the trip name and cover as a square icon. No UI is added and
+ * nothing is stored; leaving or switching trips restores the defaults.
  */
-export function useTripManifest(trip: { id: string; name: string } | null) {
+export function useTripManifest(
+  trip: { id: string; name: string; cover?: string } | null,
+) {
   const id = trip?.id;
   const name = trip?.name;
+  const cover = trip?.cover;
   useEffect(() => {
-    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-    const title = document.querySelector<HTMLMetaElement>(
-      'meta[name="apple-mobile-web-app-title"]',
+    if (!id || name === undefined) return;
+    return applyTripBranding(
+      document,
+      window.location.origin,
+      import.meta.env.BASE_URL,
+      { id, name, cover },
     );
-    if (!link) return;
-    const original = link.getAttribute("href") || "";
-    const originalTitle = title?.content;
-    if (id && name !== undefined) {
-      link.setAttribute(
-        "href",
-        manifestDataUrl(
-          createTripManifest(window.location.origin, import.meta.env.BASE_URL, {
-            id,
-            name,
-          }),
-        ),
-      );
-      if (title && name.trim()) title.content = name.trim();
-    }
-    return () => {
-      link.setAttribute("href", original);
-      if (title && originalTitle !== undefined) title.content = originalTitle;
-    };
-  }, [id, name]);
+  }, [id, name, cover]);
 }

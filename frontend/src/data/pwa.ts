@@ -26,10 +26,24 @@ export function createTripManifest(
   origin: string,
   base: string,
   trip: { id: string; name: string },
+  coverIcon?: string | null,
 ) {
   const root = normalizeBase(base);
   const start = `${origin}${root}trip/${encodeURIComponent(trip.id)}/overview`;
   const name = trip.name.trim() || APP_NAME;
+  // The cover leads; the shared HTTP(S) icon stays as the installer's fallback
+  // for browsers that ignore or reject a data: icon.
+  const tripIcons = coverIcon?.startsWith("data:image/png;base64,")
+    ? [
+        {
+          src: coverIcon,
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any",
+        },
+        ...icons(origin, root),
+      ]
+    : icons(origin, root);
   return {
     id: start,
     name,
@@ -40,7 +54,7 @@ export function createTripManifest(
     theme_color: THEME,
     background_color: BACKGROUND,
     lang: "zh-Hant",
-    icons: icons(origin, root),
+    icons: tripIcons,
   };
 }
 
