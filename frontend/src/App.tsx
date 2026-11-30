@@ -158,7 +158,7 @@ export default function App() {
     isDemo
       ? null
       : selected
-        ? { id: selected.id, name: selected.name }
+        ? { id: selected.id, name: selected.name, cover: selected.cover }
         : offlineSnapshot
           ? { id: offlineSnapshot.trip.id, name: offlineSnapshot.trip.name }
           : null,

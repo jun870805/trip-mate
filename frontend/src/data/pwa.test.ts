@@ -9,6 +9,111 @@ import {
   manifestDataUrl,
 } from "./pwa.ts";
 import { parseRoute } from "./routing.ts";
+import { createCoverIcon, squareCrop } from "./cover-icon.ts";
+
+describe("trip cover icon", () => {
+  const png = "data:image/png;base64,AAAA";
+  const fakeCanvas = (result: string | Error) =>
+    (() => {
+      const calls: number[][] = [];
+      return {
+        calls,
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          drawImage: (_i: unknown, ...a: number[]) => calls.push(a),
+        }),
+        toDataURL: () => {
+          if (result instanceof Error) throw result;
+          return result;
+        },
+      } as unknown as HTMLCanvasElement & { calls: number[][] };
+    });
+  const loader = (width: number, height: number) => async () => ({
+    image: {} as CanvasImageSource,
+    width,
+    height,
+  });
+
+  it("center-crops landscape and portrait covers to a square", () => {
+    assert.deepEqual(squareCrop(400, 200), { sx: 100, sy: 0, side: 200 });
+    assert.deepEqual(squareCrop(200, 301), { sx: 0, sy: 50, side: 200 });
+  });
+
+  it("returns a PNG data URL drawn from the cropped square", async () => {
+    const canvas = fakeCanvas(png)();
+    const icon = await createCoverIcon(
+      "https://img.example/a.jpg",
+      loader(400, 200),
+      () => canvas,
+    );
+    assert.equal(icon, png);
+    assert.deepEqual(canvas.calls[0], [100, 0, 200, 200, 0, 0, 512, 512]);
+  });
+
+  it("falls back to null for missing, non-HTTP(S), failed or tainted covers", async () => {
+    const ok = () => fakeCanvas(png)();
+    assert.equal(await createCoverIcon(undefined, loader(10, 10), ok), null);
+    assert.equal(await createCoverIcon("", loader(10, 10), ok), null);
+    assert.equal(
+      await createCoverIcon("javascript:alert(1)", loader(10, 10), ok),
+      null,
+    );
+    assert.equal(
+      await createCoverIcon(
+        "https://img.example/a.jpg",
+        async () => {
+          throw new Error("load");
+        },
+        ok,
+      ),
+      null,
+    );
+    assert.equal(
+      await createCoverIcon("https://img.example/a.jpg", loader(0, 0), ok),
+      null,
+    );
+    assert.equal(
+      await createCoverIcon(
+        "https://img.example/a.jpg",
+        loader(10, 10),
+        fakeCanvas(new Error("SecurityError")),
+      ),
+      null,
+    );
+    assert.equal(
+      await createCoverIcon(
+        "https://img.example/a.jpg",
+        loader(10, 10),
+        fakeCanvas("data:,"),
+      ),
+      null,
+    );
+  });
+
+  it("uses the cover only in the trip manifest, keeping start and scope", () => {
+    const withIcon = createTripManifest(
+      origin,
+      "/trip-mate/",
+      { id: "T001", name: "大阪" },
+      "data:image/png;base64,AAAA",
+    );
+    assert.equal(withIcon.icons[0].src, "data:image/png;base64,AAAA");
+    assert.equal(withIcon.start_url, `${origin}/trip-mate/trip/T001/overview`);
+    const plain = createTripManifest(origin, "/trip-mate/", {
+      id: "T001",
+      name: "大阪",
+    });
+    assert.equal(plain.icons[0].src, `${origin}/trip-mate/icon.png`);
+    const bad = createTripManifest(
+      origin,
+      "/",
+      { id: "T001", name: "大阪" },
+      "javascript:1",
+    );
+    assert.equal(bad.icons[0].src, `${origin}/icon.png`);
+  });
+});
 
 const origin = "https://example.github.io";
 const tabs = ["overview", "itinerary", "fund", "expenses", "tasks"];
