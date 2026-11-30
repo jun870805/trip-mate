@@ -3,12 +3,15 @@ import type { Workbook } from "./portal.ts";
 export class PortalReadError extends Error {
   status: number;
   accessDenied: boolean;
-  constructor(status: number, accessDenied = false) {
+  /** Google confirmed the spreadsheet no longer exists (404 NOT_FOUND). */
+  notFound: boolean;
+  constructor(status: number, accessDenied = false, notFound = false) {
     super(
       `Google Sheets 讀取失敗（${status}）。請檢查 API Key、分頁名稱與共用權限，再重新讀取。`,
     );
     this.status = status;
     this.accessDenied = accessDenied;
+    this.notFound = notFound;
   }
 }
 
@@ -33,6 +36,15 @@ function filePermissionDenied(body: unknown): boolean {
         error.errors.every(
           (entry) => isRecord(entry) && entry.reason === "forbidden",
         )))
+  );
+}
+
+function spreadsheetNotFound(body: unknown): boolean {
+  return (
+    isRecord(body) &&
+    isRecord(body.error) &&
+    body.error.code === 404 &&
+    body.error.status === "NOT_FOUND"
   );
 }
 
@@ -63,14 +75,18 @@ export function createPortalRepository(
       const response = await fetcher(url, { signal, cache: "no-store" });
       if (!response.ok) {
         let accessDenied = false;
-        if (response.status === 403) {
+        let notFound = false;
+        if (response.status === 403 || response.status === 404) {
           try {
-            accessDenied = filePermissionDenied(await response.json());
+            const body: unknown = await response.json();
+            accessDenied =
+              response.status === 403 && filePermissionDenied(body);
+            notFound = response.status === 404 && spreadsheetNotFound(body);
           } catch {
-            /* An unreadable error body does not establish a file permission denial. */
+            /* An unreadable error body does not establish denial or removal. */
           }
         }
-        throw new PortalReadError(response.status, accessDenied);
+        throw new PortalReadError(response.status, accessDenied, notFound);
       }
       const body: unknown = await response.json();
       if (

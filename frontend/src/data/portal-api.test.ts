@@ -15,6 +15,23 @@ const read = (body: unknown, status = 403) =>
   ).read("trip-file", ["旅程設定"]);
 
 describe("public trip access errors", () => {
+  it("identifies a removed spreadsheet only from Google's NOT_FOUND answer", async () => {
+    await assert.rejects(
+      read({ error: { code: 404, status: "NOT_FOUND", message: "gone" } }, 404),
+      (error: unknown) =>
+        error instanceof PortalReadError &&
+        error.notFound &&
+        !error.accessDenied,
+    );
+    await assert.rejects(
+      read({ error: { code: 404, message: "proxy" } }, 404),
+      (error: unknown) => error instanceof PortalReadError && !error.notFound,
+    );
+    await assert.rejects(
+      createPortalRepository("k", async () => new Response("<html>", { status: 404 })).read("x", ["旅程設定"]),
+      (error: unknown) => error instanceof PortalReadError && !error.notFound,
+    );
+  });
   it("identifies an explicit file permission denial without disclosing credentials", async () => {
     await assert.rejects(read(permission), (error: unknown) => {
       assert.ok(error instanceof PortalReadError);

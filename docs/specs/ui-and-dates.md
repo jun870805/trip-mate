@@ -26,7 +26,7 @@
 | 航班／住宿／每日行程編輯卡片 | 細邊框、8px 圓角；卡片間距 8px |
 
 - 共用卡片使用 `--card-padding`，`.catalog-dialog` 範圍覆寫為 8px。局部編輯需求不得改動閱讀畫面或 PDF 共用樣式。
-- 手機旅程選單固定螢幕底部，不隨捲動方向隱藏，保留安全區；沿用既有不透明米白底與繪製層，不用背景模糊。Safari 實機待驗問題列於 [pending.md](pending.md)，不把已撤回的優化重新加入。
+- 手機旅程選單固定螢幕底部，不隨捲動方向隱藏；`viewport-fit=cover` 開啟，選單自身以 `env(safe-area-inset-bottom)` 加高並避開 Home 指示條，`.main-wrap` 底部預留 `100px + env(safe-area-inset-bottom)` 讓最後內容不被擋住（各加一次、不重複）；左右內距以 `max(原內距, env(safe-area-inset-left/right))` 避開橫向瀏海。桌面無安全區，版面不變。iOS 實機驗收見 [pending.md](pending.md)；沿用既有不透明米白底與繪製層，不用背景模糊。Safari 實機待驗問題列於 [pending.md](pending.md)，不把已撤回的優化重新加入。
 - 首頁「選擇旅程／重新整理」及旅程上方「所有旅程／重新整理」工具列目前暫時隱藏，連佔位間距一起隱藏，保留元件以便恢復。首頁導遊的「新增旅程」靠右保留；搜尋、狀態篩選、錯誤畫面的返回／重試仍保留。不顯示更新時間。
 
 ### 共用元件與表單

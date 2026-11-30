@@ -144,6 +144,10 @@ npm run preview
 
 變更 schema、範例或範本產生器時，執行 `npm run templates` 更新範本，再執行 `npm run check`；不因一般 UI 修改重產範本。
 
+### 加入主畫面與離線
+
+只透過瀏覽器原生選單加入主畫面，網站不加任何按鈕或提示。離線僅提供「公開總覽／行程」唯讀快取，規則見 [docs/specs/deployment.md](docs/specs/deployment.md)。`npm run check:pages` 會以 `/` 與 `/trip-mate/` 兩種 base 檢查 manifest／Service Worker；`python3 scripts/offline_browser_smoke.py`（需 Playwright 與對應 base 的正式建置；腳本內建 Pages 式 404 伺服器，不用 preview，用法見檔頭；子路徑加 `--base /trip-mate/`）驗證冷啟動／離線，Sheets 為模擬。iOS Safari／Android Chrome 原生安裝與 iOS 底部安全區須實機驗收。
+
 ### 模擬瀏覽器操作
 
 需安裝 Python Playwright 並有可啟動的 Chromium。用獨立測試伺服器，避免沿用真實服務設定：

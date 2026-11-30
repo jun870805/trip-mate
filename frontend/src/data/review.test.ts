@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import demo from "./demo.json" with { type: "json" };
 import { parseCatalog, parseTrip, summarizeMembers } from "./portal.ts";
 import { readTripSections } from "./trip-sections.ts";
+import { PortalReadError } from "./portal-api.ts";
 const trip = parseCatalog(demo["旅程清單"])[0];
 it("preserves physical row numbers after blank rows", () => {
   const rows = structuredClone(demo["旅程清單"]);
@@ -169,4 +170,18 @@ it("shows good catalog rows, isolates duplicates and keeps strict writes", async
   const blank = structuredClone(demo["旅程清單"]);
   blank.push([]);
   assert.equal(parseCatalogView(blank).errors.length, 0);
+});
+it("passes a confirmed missing spreadsheet straight through without a retry", async () => {
+  let calls = 0;
+  await assert.rejects(
+    readTripSections(trip, {
+      read: async () => {
+        // First answer is a definite NOT_FOUND; a retry would hit the network error.
+        if (calls++ === 0) throw new PortalReadError(404, false, true);
+        throw new TypeError("offline");
+      },
+    }),
+    (error: unknown) => error instanceof PortalReadError && error.notFound,
+  );
+  assert.equal(calls, 1);
 });
