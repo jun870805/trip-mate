@@ -10,7 +10,6 @@ import {
 } from "./pwa.ts";
 import { parseRoute } from "./routing.ts";
 import { createCoverIcon, squareCrop } from "./cover-icon.ts";
-
 describe("trip cover icon", () => {
   const png = "data:image/png;base64,AAAA";
   const fakeCanvas = (result: string | Error) =>
@@ -99,6 +98,7 @@ describe("trip cover icon", () => {
       "data:image/png;base64,AAAA",
     );
     assert.equal(withIcon.icons[0].src, "data:image/png;base64,AAAA");
+    assert.equal(withIcon.icons[1].src, `${origin}/trip-mate/icon.png`);
     assert.equal(withIcon.start_url, `${origin}/trip-mate/trip/T001/overview`);
     const plain = createTripManifest(origin, "/trip-mate/", {
       id: "T001",

@@ -31,6 +31,8 @@ export function createTripManifest(
   const root = normalizeBase(base);
   const start = `${origin}${root}trip/${encodeURIComponent(trip.id)}/overview`;
   const name = trip.name.trim() || APP_NAME;
+  // The cover leads; the shared HTTP(S) icon stays as the installer's fallback
+  // for browsers that ignore or reject a data: icon.
   const tripIcons = coverIcon?.startsWith("data:image/png;base64,")
     ? [
         {
@@ -39,6 +41,7 @@ export function createTripManifest(
           type: "image/png",
           purpose: "any",
         },
+        ...icons(origin, root),
       ]
     : icons(origin, root);
   return {
